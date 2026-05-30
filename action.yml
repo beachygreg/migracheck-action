@@ -1,0 +1,96 @@
+name: migracheck-analyze
+description: Catch risky Aurora MySQL migrations (Flyway/Liquibase) in CI before they cause an outage
+author: migracheck
+
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  project-id:
+    description: migracheck project ID (from the web UI)
+    required: true
+  script:
+    description: Path to the migration script to analyze
+    required: true
+  api-key:
+    description: migracheck API key (pass via secrets.MIGRACHECK_API_KEY from the caller workflow)
+    required: true
+  fail-on:
+    description: Comma-separated severities that fail the check (e.g. critical,high,medium)
+    required: false
+    default: critical,high
+  migration-tool:
+    description: Migration tool — flyway or liquibase
+    required: false
+    default: flyway
+  aurora-version:
+    description: Target Aurora MySQL version, e.g. 8.0.28
+    required: false
+    default: "8.0.28"
+  replica-count:
+    description: Number of read replicas — used to assess replication lag risk
+    required: false
+    default: "1"
+  version:
+    description: migracheck CLI version to install (e.g. v0.5.0). Defaults to latest.
+    required: false
+    default: latest
+
+runs:
+  using: composite
+  steps:
+    - name: Install migracheck CLI
+      shell: bash
+      env:
+        MIGRACHECK_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+
+        # Resolve OS / arch to the GoReleaser archive naming scheme.
+        case "$(uname -s)" in
+          Linux)  os=linux ;;
+          Darwin) os=darwin ;;
+          *) echo "unsupported OS: $(uname -s)" >&2; exit 1 ;;
+        esac
+        case "$(uname -m)" in
+          x86_64|amd64) arch=amd64 ;;
+          aarch64|arm64) arch=arm64 ;;
+          *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;;
+        esac
+
+        repo="beachygreg/migracheck-releases"
+        if [ "$MIGRACHECK_VERSION" = "latest" ]; then
+          tag=$(curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" | jq -r '.tag_name')
+        else
+          tag="$MIGRACHECK_VERSION"
+        fi
+        ver="${tag#v}"
+
+        url="https://github.com/${repo}/releases/download/${tag}/migracheck_${ver}_${os}_${arch}.tar.gz"
+        echo "Downloading $url"
+
+        tmp="$(mktemp -d)"
+        curl -fsSL "$url" -o "$tmp/migracheck.tar.gz"
+        tar -xzf "$tmp/migracheck.tar.gz" -C "$tmp"
+        install -m 0755 "$tmp/migracheck" "$RUNNER_TEMP/migracheck"
+        echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+        "$RUNNER_TEMP/migracheck" --version || true
+
+    - name: Run migracheck analyze
+      shell: bash
+      env:
+        MIGRACHECK_API_KEY: ${{ inputs.api-key }}
+        # GITHUB_TOKEN is auto-exposed to the CLI so it can post comments + check runs.
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        migracheck analyze \
+          --project-id "${{ inputs.project-id }}" \
+          --file "${{ inputs.script }}" \
+          --migration-tool "${{ inputs.migration-tool }}" \
+          --aurora-version "${{ inputs.aurora-version }}" \
+          --replica-count "${{ inputs.replica-count }}" \
+          --fail-on "${{ inputs.fail-on }}" \
+          --github-report \
+          --no-color
