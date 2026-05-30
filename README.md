@@ -117,7 +117,7 @@ see [the catalog listing](https://gitlab.com/explore/catalog/migracheck/gitlab-c
 ## Links
 
 - 🌐 **Web app:** https://app.migracheck.app
-- 📚 **Docs:** https://app.migracheck.app/docs
+- 📚 **Docs:** https://app.migracheck.app/docs/github-action
 
 ## License
 
